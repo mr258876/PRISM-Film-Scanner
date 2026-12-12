@@ -4,6 +4,7 @@
  */
 
 #include "pericontrol_link.h"
+#include "wire_format.h"
 
 #include "hardware/gpio.h"
 #include "hardware/uart.h"
@@ -40,17 +41,6 @@ static pericontrol_link_result_t read_response_payload_crc(const uint8_t *respon
                                                            uint8_t *payload_out,
                                                            uint16_t payload_max_len,
                                                            uint16_t *payload_len_out);
-
-static uint16_t decode_u16_le(const uint8_t *in)
-{
-    return (uint16_t)(((uint16_t)in[0]) | ((uint16_t)in[1] << 8));
-}
-
-static void encode_u16_le(uint8_t *out, uint16_t value)
-{
-    out[0] = (uint8_t)(value & 0xFFu);
-    out[1] = (uint8_t)((value >> 8) & 0xFFu);
-}
 
 static uint16_t crc16_ccitt_update(uint16_t crc, uint8_t data)
 {

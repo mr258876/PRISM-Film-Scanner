@@ -4,6 +4,7 @@
  */
 
 #include "usb_task.h"
+#include "wire_format.h"
 
 #include <string.h>
 
@@ -38,6 +39,7 @@ static bool is_domain_payload_opcode(uint8_t opcode)
 {
     switch (opcode)
     {
+    case USB_CMD_GET_FIFO_STATUS:
     case USB_CMD_ILLUMINATION_GET_STATE:
     case USB_CMD_ILLUMINATION_SET_LEVELS:
     case USB_CMD_ILLUMINATION_SET_STEADY:
@@ -66,33 +68,6 @@ typedef enum {
 static queue_t usb_rx_queue;
 static queue_t usb_tx_queue;
 
-static uint32_t decode_u32_le(const uint8_t *in)
-{
-    return ((uint32_t)in[0]) |
-           ((uint32_t)in[1] << 8) |
-           ((uint32_t)in[2] << 16) |
-           ((uint32_t)in[3] << 24);
-}
-
-static uint16_t decode_u16_le(const uint8_t *in)
-{
-    return (uint16_t)(((uint16_t)in[0]) | ((uint16_t)in[1] << 8));
-}
-
-static void encode_u32_le(uint8_t *out, uint32_t value)
-{
-    out[0] = (uint8_t)(value & 0xFFu);
-    out[1] = (uint8_t)((value >> 8) & 0xFFu);
-    out[2] = (uint8_t)((value >> 16) & 0xFFu);
-    out[3] = (uint8_t)((value >> 24) & 0xFFu);
-}
-
-static void encode_u16_le(uint8_t *out, uint16_t value)
-{
-    out[0] = (uint8_t)(value & 0xFFu);
-    out[1] = (uint8_t)((value >> 8) & 0xFFu);
-}
-
 static void push_status_response(uint8_t opcode, uint8_t status)
 {
     usb_response_t rsp = {
@@ -112,6 +87,8 @@ static bool is_valid_frame_opcode(uint8_t opcode)
     case USB_CMD_SET_SCAN_LINES:
     case USB_CMD_STOP_SCAN:
     case USB_CMD_START_WARMUP:
+    case USB_CMD_GET_FIFO_STATUS:
+    case USB_CMD_PREPARE_BUFFER_CLEAR:
     case USB_CMD_ILLUMINATION_GET_STATE:
     case USB_CMD_ILLUMINATION_SET_LEVELS:
     case USB_CMD_ILLUMINATION_SET_STEADY:
@@ -137,6 +114,8 @@ static bool is_valid_frame_len(uint8_t opcode, uint16_t frame_len)
     case USB_CMD_START_SCAN:
     case USB_CMD_STOP_SCAN:
     case USB_CMD_START_WARMUP:
+    case USB_CMD_GET_FIFO_STATUS:
+    case USB_CMD_PREPARE_BUFFER_CLEAR:
     case USB_CMD_ILLUMINATION_GET_STATE:
     case USB_CMD_MOTION_GET_STATE:
         return frame_len == 0;

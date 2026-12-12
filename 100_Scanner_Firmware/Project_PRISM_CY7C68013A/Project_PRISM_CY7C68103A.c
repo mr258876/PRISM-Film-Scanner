@@ -8,7 +8,10 @@
 //-----------------------------------------------------------------------------
 #include "fx2.h"
 #include "fx2regs.h"
+#define _IFREQ 5000 // Minimum RP2040 IFCLK in kHz (30 MHz sys_clk / 6)
 #include "fx2sdly.h" // SYNCDELAY macro
+
+#define VR_CLEAR_EP2_FIFO 0x35
 
 extern BOOL GotSUD; // Received setup data flag
 extern BOOL Sleep;
@@ -52,13 +55,13 @@ void TD_Init(void) // Called once at startup
 
 	PINFLAGSAB = 0x08; // FLAGA/B - EP[FIFOADR]PF EP2EF
 	SYNCDELAY;
-	PINFLAGSCD = 0xCF; // FLAGC/D - EP6FF EP2FF
+	PINFLAGSCD = 0xCF; // FLAGC = EP8FF, FLAGD = EP2FF (active low on RP2040 GPIO22)
 	SYNCDELAY;
 	PORTACFG = (PORTACFG & 0x3F) | 0x80;	// Disable SLCS#; set PA7 as FLAGD output
 	SYNCDELAY;
 
 	EZUSB_Delay(100);	// Wait for external clock generation
-	// External clock, 48 MHz, Synchronous Mode, Slave FIFO interface
+	// External IFCLK from the RP2040, synchronous Slave FIFO interface
 	IFCONFIG = 0x43; // 0b01000011
 	SYNCDELAY;
 	REVCTL = 0x03;       // REVCTL.0 and REVCTL.1 to set to 1
@@ -194,7 +197,34 @@ BOOL DR_SetFeature(void)
 
 BOOL DR_VendorCmnd(void)
 {
-	return (TRUE);
+	BYTE fifo_cfg;
+	BYTE empty;
+
+	// Accept only this device vendor OUT request with no parameters or data.
+	if (SETUPDAT[0] != 0x40 || SETUPDAT[1] != VR_CLEAR_EP2_FIFO ||
+	    SETUPDAT[2] || SETUPDAT[3] || SETUPDAT[4] || SETUPDAT[5] ||
+	    SETUPDAT[6] || SETUPDAT[7])
+	{
+		return (TRUE); // The framework stalls EP0.
+	}
+
+	// FX2LP TRM 9.3.13: discard queued packets and any partial AUTOIN packet.
+	// The host must first stop the RP2040 writer and leave IFCLK running.
+	fifo_cfg = EP2FIFOCFG;
+	FIFORESET = bmNAKALL;
+	SYNCDELAY;
+	EP2FIFOCFG = fifo_cfg & ~bmAUTOIN;
+	SYNCDELAY;
+	FIFORESET = bmNAKALL | 0x02;
+	SYNCDELAY;
+	empty = EP2CS & bmEPEMPTY;
+
+	// Always restore the endpoint and release NAKALL, even on failure.
+	EP2FIFOCFG = fifo_cfg;
+	SYNCDELAY;
+	FIFORESET = 0;
+	SYNCDELAY;
+	return empty ? FALSE : TRUE;
 }
 
 //-----------------------------------------------------------------------------

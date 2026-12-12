@@ -7,6 +7,23 @@ Prebuilt firmware files:
 - `Project_PRISM_RP2040.uf2` - RP2040 firmware image
 - `Project_PRISM_CY7C68103A.iic` - CY7C68013A EEPROM image
 
+Install the RP2040 image first, then the FX2 EEPROM image. The RP2040 must release GPIO22 before the FX2 drives PA7/FLAGD on the same wire. Use both images together for [EP2 FIFO full detection](Project_PRISM_RP2040/CONTROL_INTERFACE.md#0x34---get-fifo-status).
+
+## Manually clear the image buffer
+
+Use this after an interrupted scan or a FIFO full error when you want to **discard all unread image data**, including a partial USB packet. Data already transferred to the PC is unaffected.
+
+1. Flash both current firmware images in the order above. Connect one scanner, with both USB interfaces available to the host.
+2. Stop scanning and warmup, then close PRISM Utility and any other application using the scanner.
+3. From this folder, install the Python dependencies once and run the tool whenever you need to clear the buffer.
+
+```sh
+python -m pip install pyusb libusb-package
+python clear_buffer.py
+```
+
+The tool [prepares the RP2040](Project_PRISM_RP2040/CONTROL_INTERFACE.md#0x35---prepare-buffer-clear), asks the [FX2 to empty EP2](Project_PRISM_CY7C68013A/README.md#clear-the-ep2-image-fifo), then checks GPIO22. It exits with an error if either device is missing or ambiguous, the scanner is busy, or verification fails. A successful clear reports `full_now=0`. The previous scan's `full_seen` can remain 1 until the next scan attempt.
+
 ## Flashing Firmware for RP2040
 
 1. Get `Project_PRISM_RP2040.uf2`.

@@ -19,6 +19,23 @@ In the current architecture, this RP2040 firmware is the Scanner Main Control Bo
 
 That means the Scanner Main Control Board owns the stable host-facing USB API. Peripheral-board details stay behind the board-to-board UART link, while the public control surface is grouped by scanner capability domains such as illumination and motion. A dedicated debug passthrough command still exists when raw subordinate access is needed.
 
+## Firmware layout
+
+Core 0 runs the scanner and handles commands. Core 1 runs TinyUSB and exchanges commands and responses with core 0 through queues.
+
+| File | Responsibility |
+| --- | --- |
+| `Project_PRISM_RP2040.c` | Startup, core 0 loop, command dispatch, busy responses and scan completion notifications |
+| `scan_engine.c`, `prism.pio` | CCD, ADC and FIFO timing, warmup, DMA double buffering and scan progress |
+| `runtime_params.c` | System clock and ADC configuration, parameter commands and deferred saves |
+| `persistent_params.c` | Parameter keys, defaults and flash storage |
+| `pericontrol_commands.c` | Illumination and motion commands, motion completion events and debug passthrough |
+| `pericontrol_link.c` | UART framing, CRC checks and asynchronous frame queue |
+| `usb_task.c`, `usb_descriptors.c` | USB framing, command validation, inter-core queues and device descriptors |
+| `wire_format.h` | Little-endian integer encoding and decoding for USB and UART |
+
+The DMA interrupt switches scan buffers. After the last DMA transfer, core 0 waits for SM2 to finish its queued writes before reporting the scan result. See [CONTROL_INTERFACE.md](CONTROL_INTERFACE.md) for the host protocol.
+
 ## Introduction
 
 Existing open-source high-performance CCD camera projects usually use FPGAs to generate clock signals for the CCD and A/D converters ([CameraNexus/Sitna1](https://github.com/CameraNexus/sitina1), 2025; [BellssGit/ICX453_CCD_Mirrorless_Camera](https://github.com/BellssGit/ICX453_CCD_Mirrorless_Camera), 2025). The benefits are clear: many available GPIOs, precise timing control, and fast custom logic such as the intensity histograms demonstrated in those projects. However, FPGAs also have several noticeable weaknesses: price, power consumption, and development difficulty.
@@ -44,7 +61,7 @@ In this project, we need to generate clock signals for the TCD1708 CCD, 2 AD9826
 | --- | --------------- | -------------------------------------------------------------------------------------------------------- | ------------------ |
 | 0   | 0-5             | Generates CCD clocks (SH, φ1, φ2, φ2B, RS, CP), sync to CY7C68013A's IFCLK                               | 15                 |
 | 1   | 12-18           | Generates ADC1/2 clocks (ADCCLK, CDSCLK2, CDSCLK1), as well as an exposure sync signal, sync to CCD clock | 8                  |
-| 2   | 19-22           | Generates SLWR/PKTEND signal for CY7C68013A, keeps SLCS low, sync to CCD clock                           | 7                  |
+| 2   | 19-21           | Generates SLWR and PKTEND for the CY7C68013A in sync with the CCD clock                                | 7                  |
 | 3   | 20              | Generates an always-on IFCLK clock for CY7C68013A                                                        | 2                  |
 
 Instead of assigning 1 SM per chip, we use SM1 to generate clocks for both ADCs because their timing is identical. This also saves 1 SM for generating `IFCLK` for the CY7C68013A USB FIFO buffer in synchronous mode.
@@ -156,9 +173,17 @@ fifo_line_sync_end:
 
 The SM2 program reads two 16-bit values into registers `y` and `x` separately for each row. Register `x` works as the pixel-loop counter, like in SM0 and SM1, but its value is 7601 (`3801*2-1`) instead of 3800 because the ADCs sample the CCD outputs into 16-bit values. Register `y` is used as an indicator for manual packet send. The USB buffer is configured to send a packet every 512 bytes, but our ADCs produce 15206 bytes per row (7603 words: 7602 row words plus an extra 2 bytes when exiting the pixel loop, because we do not have enough time to pull `SLWR` high), which is not divisible by 512. Therefore, we use this indicator to send the extra bytes whenever we want to end a transaction.
 
-You may have also noticed that SM2 logically drives `SLWR` and `PKTEND`, but it is configured over the continuous pin range GPIO19-22. In the side-set field, bit 0 is `SLWR`, bit 1 is GPIO20, and bit 2 is `PKTEND`; meanwhile, GPIO22 is included in the SM pin range and kept low as the unused `SLCS`. This is because PIO SMs only support continuous pin ranges, so pin 20 has to be included even though `IFCLK` is actually driven by SM3. In fact, this is a hardware-routing mistake: pin 19 and pin 20, `SLWR` and `IFCLK`, should have swapped positions in the circuit design. Later, we found that the board still worked, and we also needed another SM for a freely running `IFCLK`, so the design was kept as-is.
+SM2 uses three consecutive side-set pins, GPIO19–21. Bit 0 controls `SLWR` and bit 2 controls `PKTEND`. SM3 supplies the free-running `IFCLK` on GPIO20.
 
 ![CY7C68013A Timing Sequence](../../Resources/CY7C68013A_Timing_Sequence.png)
+
+#### FX2 FIFO full detection
+
+The board routes FX2 PA7 to GPIO22 on the net labeled `FIFO_SLCS`. The paired FX2 firmware selects FLAGD on PA7 and maps it to EP2 full (`PINFLAGSCD[7:4] = 0xC`). GPIO22 stays a pulled-up input across all PIO restarts. A low level indicates full.
+
+At scan start the firmware clears the GPIO falling-edge latch and checks the current level. IO_BANK0 captures short low pulses independently of the main loop. The last DMA transfer can leave several lines queued, so the DMA handler clears SM2's sticky `TXSTALL` bit. When SM2 stalls on the next line's `out y, 16`, all queued writes have finished. Core 0 then checks the latch and reports the result. The detector leaves pixel timing unchanged and cannot prevent an overrun.
+
+Use [Get FIFO Status](CONTROL_INTERFACE.md#0x34---get-fifo-status) to read both the current level and the latched result.
 
 #### SM3
 ```asm

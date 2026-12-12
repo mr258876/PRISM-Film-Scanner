@@ -101,6 +101,12 @@ The response echoes back the stored value after validation.
 +----------------------+-------------------------+
 ```
 
+An accepted scan first returns `OK` with zero completed lines. The second `0x30` response follows the final FIFO write. Check the status even when both line counts match.
+
+- If the FX2 EP2 FIFO is full at start, the only response is `HW_ERROR` (`0xEE`) with zero completed lines. No scan DMA starts.
+- If EP2 signals full during a scan, the RP2040 keeps the CCD clocks running and returns `HW_ERROR` in the final response. The line counts describe generated lines. Discard the image because its integrity is uncertain.
+- `STOP_SCAN` cancels any pending completion, including while the PIO finishes queued lines.
+
 ### `0x31` - Set Scan Lines
 
 Request payload:
@@ -140,6 +146,27 @@ Response payload:
 | target_scan_lines(u32) | completed_scan_lines(u32) |
 +----------------------+-------------------------+
 ```
+
+### `0x34` - Get FIFO Status
+
+Send `A5 34 00 00` at any time, including during warmup or scanning. A successful response has two one-byte flags, each either 0 or 1.
+
+| Offset | Field | Meaning when set |
+| --- | --- | --- |
+| 0 | `full_now` | The FX2 currently asserts the active-low EP2 full flag on GPIO22. |
+| 1 | `full_seen` | EP2 was full at the most recent start attempt or at least once during that scan. |
+
+Reading the flags and stopping a scan preserve `full_seen`. The next start attempt resets it and samples the pin again. A request rejected with `BUSY` leaves it unchanged. Idle and warmup pulses alone do not set it.
+
+For example, `5A 34 00 02 00 00 01` means the FIFO is available now and was full during the last scan attempt.
+
+### `0x35` - Prepare Buffer Clear
+
+Send `A5 35 00 00` with exclusive access to both USB interfaces. The RP2040 returns `5A 35 E6 00 00` (`BUSY`) during warmup, scanning or the last queued FIFO writes. It leaves the running operation intact.
+
+An idle RP2040 clears the local DMA timing buffers and the PIO FIFOs of SM0–2, then replies `5A 35 00 00 00`. SM3 keeps IFCLK running. Scan line settings, progress and `full_seen` are preserved.
+
+The image bytes reside on the FX2. After a successful preparation, keep the scanner idle and send the [EP2 clear request](../Project_PRISM_CY7C68013A/README.md#clear-the-ep2-image-fifo) to the FX2. Preparation does not lock out future scan commands. The [manual clear tool](../README.md#manually-clear-the-image-buffer) handles both devices and reads back `0x34`.
 
 ## Illumination Commands
 
@@ -446,6 +473,6 @@ The firmware hashes parameter keys internally with 32-bit FNV-1a. A host applica
 
 - Parameter values are encoded little-endian.
 - `Set Parameter By Hash` must send a `param_type` and `param_len` that exactly match the firmware metadata.
-- Scan-control responses always return the configured target line count together with the completed line count, which is useful for host-side progress tracking.
+- Commands `0x30` through `0x33` return two line counts. Command `0x34` returns the two FIFO flags. Command `0x35` has an empty response payload.
 - Low-level Peripheral Control Board access is intentionally isolated behind the debug passthrough command. Normal host workflows should not depend on subordinate opcodes, payloads, or link-layer details.
 - This protocol description reflects the current in-repo firmware and may change while the project is under active development.

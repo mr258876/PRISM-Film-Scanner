@@ -37,6 +37,9 @@ pico_sdk_init()
 
 add_executable(Project_PRISM_RP2040
         Project_PRISM_RP2040.c
+        scan_engine.c
+        runtime_params.c
+        pericontrol_commands.c
         pericontrol_link.c
         usb_task.c
         usb_descriptors.c

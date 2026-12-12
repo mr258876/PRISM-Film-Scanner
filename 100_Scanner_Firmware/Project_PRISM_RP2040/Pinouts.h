@@ -34,7 +34,7 @@
 #define FIFO_SLWR_PIN       19
 #define FIFO_IFCLK_PIN      20
 #define FIFO_PKTEND_PIN     21
-#define FIFO_SLCS_PIN       22
+#define FIFO_FULL_PIN       22  // FIFO_SLCS net, now FX2 PA7 / FLAGD (EP2 full, active low)
 
 #define PERICONTROL_UART_TX_PIN 28
 #define PERICONTROL_UART_RX_PIN 29

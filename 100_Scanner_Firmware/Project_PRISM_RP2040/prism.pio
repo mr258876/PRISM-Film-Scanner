@@ -83,7 +83,7 @@ cds_pixel_loop:                                 ;       GPIO 15-12/18-16
 ; GPIO 19: FIFO_SLWR
 ; GPIO 20: FIFO_IFCLK (driven by SM3)
 ; GPIO 21: FIFO_PKTEND
-; GPIO 22: FIFO_SLCS (unused, keep low)
+; GPIO 22: FX2 FLAGD input, managed by the scan engine outside PIO
 
 .program fifo_line_generate_sync
 .side_set 3
@@ -123,7 +123,7 @@ fifo_line_sync_end:
 % c-sdk {
 // this is a raw helper function for use by the user which sets up the GPIO output, and configures the SM to output on a particular pin
 
-void line_sig_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
+static inline void line_sig_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
    pio_gpio_init(pio, pin);
    pio_gpio_init(pio, pin + 1);
    pio_gpio_init(pio, pin + 2);
@@ -144,7 +144,7 @@ void line_sig_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
    pio_sm_init(pio, sm, offset, &c);
 }
 
-void cds_line_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
+static inline void cds_line_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
    pio_gpio_init(pio, pin);
    pio_gpio_init(pio, pin + 1);
    pio_gpio_init(pio, pin + 2);
@@ -166,13 +166,12 @@ void cds_line_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
    pio_sm_init(pio, sm, offset, &c);
 }
 
-void fifo_line_generate_sync_program_init(PIO pio, uint sm, uint offset, uint pin) {
+static inline void fifo_line_generate_sync_program_init(PIO pio, uint sm, uint offset, uint pin) {
    pio_gpio_init(pio, pin);
    pio_gpio_init(pio, pin + 1);
    pio_gpio_init(pio, pin + 2);
-   pio_gpio_init(pio, pin + 3);
 
-   pio_sm_set_consecutive_pindirs(pio, sm, pin, 4, true);
+   pio_sm_set_consecutive_pindirs(pio, sm, pin, 3, true);
    pio_sm_set_consecutive_pindirs(pio, sm, pin + 1, 1, false); // IFCLK driven by SM3
 
    pio_sm_config c = fifo_line_generate_sync_program_get_default_config(offset);
@@ -186,7 +185,7 @@ void fifo_line_generate_sync_program_init(PIO pio, uint sm, uint offset, uint pi
    pio_sm_init(pio, sm, offset, &c);
 }
 
-void ifclk_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
+static inline void ifclk_generate_program_init(PIO pio, uint sm, uint offset, uint pin) {
    pio_gpio_init(pio, pin);
 
    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, true);
