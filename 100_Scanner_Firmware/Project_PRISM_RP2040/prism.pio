@@ -4,6 +4,8 @@
 ; SPDX-License-Identifier: MIT
 ;
 
+; The examples below assume the default 125 MHz scan clock.
+; scan_engine.c sets all four PIO dividers together, including after a restart.
 ; SM0 Clock: 125 MHz
 ;; !Important!
 ;; Actual pin ouputs are ~8ns delayed due to UCC27524
@@ -86,29 +88,18 @@ cds_pixel_loop:                                 ;       GPIO 15-12/18-16
 ; GPIO 22: FX2 FLAGD input, managed by the scan engine outside PIO
 
 .program fifo_line_generate_sync
-.side_set 3
+.side_set 1                                     ; SLWR (GPIO19). SET drives PKTEND (GPIO21).
 .wrap_target
+    set pins, 1                 [0] side 1       ; Startup and after a partial packet
 fifo_line_sync_init:
-    out y, 16                   [0] side 0b101   ;          SLWR high, PKTEND high
-    irq wait 4                  [3] side 0b111   ;          CLK Generation in idle                  CLK LHHH
-                                                 ; 0
-                                                 ; 1
-                                                 ; 2
-    out x, 16                   [2] side 0b100   ; 3        Load counter value=3801*2-1=7601, LLH SLWR low, prepare for bus sample     CLK LLL
-                                                 ; 4
-                                                 ; 5
-fifo_line_sync_loop:                             ;       GPIO 19(20)21
-    nop                         [2] side 0b110   ; 6    0   S0 - HHL CLK rising, sample bus data    CLK HHH
-                                                 ; 7    1       
-                                                 ; 8    2     
-    jmp x-- fifo_line_sync_loop [2] side 0b100   ; 9    3   S1 - HLL CLK falling                    CLK LLL
-                                                 ; 10   4     
-                                                 ; 11   5     
-fifo_line_sync_end:
-    jmp !y fifo_line_sync_init  [2] side 0b110   ;                                                  CLK HHH
-    nop                         [3] side 0b001   ;          PKTEND low CLK rising, execute flush    CLK LLLH
+    out y, 16                   [0] side 1       ; Stall with both strobes inactive
+    irq wait 4                  [3] side 1
+    out x, 16                   [2] side 0       ; Assert SLWR before the next IFCLK rising edge
+fifo_line_sync_loop:
+    jmp x-- fifo_line_sync_loop [5] side 0       ; One write per six PIO cycles
+    jmp !y fifo_line_sync_init  [2] side 0       ; Last write, skip PKTEND for full packets
+    set pins, 0                 [3] side 1       ; Assert PKTEND for four cycles
 .wrap
-
 
 ; SM3 Clock: 125MHz / 6 = 20.83MHz IFCLK (Sync FIFO mode)
 ; GPIO 20: FIFO_IFCLK
@@ -139,8 +130,6 @@ static inline void line_sig_generate_program_init(PIO pio, uint sm, uint offset,
    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);   // Merge RX buffer to TX
    sm_config_set_out_shift(&c, true, true, 32);    // Enable auto pull
 
-   sm_config_set_clkdiv(&c, 1);                     // SM clock = 125/1 = 125Mhz
-   
    pio_sm_init(pio, sm, offset, &c);
 }
 
@@ -161,26 +150,22 @@ static inline void cds_line_generate_program_init(PIO pio, uint sm, uint offset,
    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);   // Merge RX buffer to TX
    sm_config_set_out_shift(&c, true, true, 32);    // Enable auto pull
 
-   sm_config_set_clkdiv(&c, 1);                     // SM clock = 125Mhz
-
    pio_sm_init(pio, sm, offset, &c);
 }
 
 static inline void fifo_line_generate_sync_program_init(PIO pio, uint sm, uint offset, uint pin) {
+   // Do not map SM2 to the intervening IFCLK pin, even during FIFO stalls.
    pio_gpio_init(pio, pin);
-   pio_gpio_init(pio, pin + 1);
    pio_gpio_init(pio, pin + 2);
-
-   pio_sm_set_consecutive_pindirs(pio, sm, pin, 3, true);
-   pio_sm_set_consecutive_pindirs(pio, sm, pin + 1, 1, false); // IFCLK driven by SM3
+   pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, true);
+   pio_sm_set_consecutive_pindirs(pio, sm, pin + 2, 1, true);
 
    pio_sm_config c = fifo_line_generate_sync_program_get_default_config(offset);
    sm_config_set_sideset_pins(&c, pin);
+   sm_config_set_set_pins(&c, pin + 2, 1);
 
    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);   // Merge RX buffer to TX
    sm_config_set_out_shift(&c, true, true, 32);    // Enable auto pull
-
-   sm_config_set_clkdiv(&c, 1);                      // SM clock = 125MHz
 
    pio_sm_init(pio, sm, offset, &c);
 }
@@ -191,8 +176,6 @@ static inline void ifclk_generate_program_init(PIO pio, uint sm, uint offset, ui
    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, true);
    pio_sm_config c = ifclk_generate_program_get_default_config(offset);
    sm_config_set_sideset_pins(&c, pin);
-
-   sm_config_set_clkdiv(&c, 1);                      // SM clock = 125MHz, output IFCLK = 20.83MHz
 
    pio_sm_init(pio, sm, offset, &c);
 }

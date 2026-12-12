@@ -7,7 +7,6 @@
 
 #include <string.h>
 
-#include "hardware/clocks.h"
 #include "pico/stdlib.h"
 
 #include "AD9826_SPI/AD9826_SPI.h"
@@ -62,19 +61,6 @@ static void normalize_params(prism_params_t *params)
     }
 }
 
-static bool apply_system_clock_khz(uint32_t sys_clock_khz)
-{
-    uint vco = 0;
-    uint post_div1 = 0;
-    uint post_div2 = 0;
-    if (!check_sys_clock_khz(sys_clock_khz, &vco, &post_div1, &post_div2))
-    {
-        return false;
-    }
-
-    return set_sys_clock_khz(sys_clock_khz, false);
-}
-
 static void apply_ad9826_params(const prism_params_t *params)
 {
     ad9826_spi_init_handle(&g_adc1);
@@ -117,6 +103,11 @@ static bool read_param(usb_response_t *rsp)
 
 static uint8_t set_param(const usb_command_t *cmd)
 {
+#ifdef PRISM_USB_DIAGNOSTICS
+    // Never persist the diagnostic clock override, even if the host syncs settings.
+    (void)cmd;
+    return USB_STATUS_BUSY;
+#else
     uint8_t type, len;
     uint8_t data[USB_PARAM_MAX_DATA_LEN];
     if (!prism_param_get_by_hash(&g_params, cmd->key_hash, &type, &len, data))
@@ -144,7 +135,8 @@ static uint8_t set_param(const usb_command_t *cmd)
     }
 
     normalize_params(&next);
-    if (!apply_system_clock_khz(next.sys_clock_khz))
+    if (next.sys_clock_khz != g_params.sys_clock_khz &&
+        !scan_engine_set_clock_khz(next.sys_clock_khz))
     {
         return USB_STATUS_PAYLOAD_INVALID;
     }
@@ -155,6 +147,7 @@ static uint8_t set_param(const usb_command_t *cmd)
     g_params_dirty = true;
     g_params_save_deadline_us = time_us_64() + ((uint64_t)PRISM_PARAMS_SAVE_DEBOUNCE_MS * 1000u);
     return USB_STATUS_OK;
+#endif
 }
 
 void runtime_params_init(void)
@@ -162,7 +155,16 @@ void runtime_params_init(void)
     prism_params_set_defaults(&g_params);
     (void)prism_params_load(&g_params);
     normalize_params(&g_params);
-    (void)apply_system_clock_khz(g_params.sys_clock_khz);
+#ifdef PRISM_USB_DIAGNOSTICS
+    g_params.sys_clock_khz = PRISM_DEFAULT_SYS_CLOCK_KHZ;
+#endif
+    if (!scan_engine_set_clock_khz(g_params.sys_clock_khz))
+    {
+        // A saved rate may not have an exact PLL setting after doubling.
+        // Recover in RAM without overwriting any flash parameters at boot.
+        g_params.sys_clock_khz = PRISM_DEFAULT_SYS_CLOCK_KHZ;
+        (void)scan_engine_set_clock_khz(g_params.sys_clock_khz);
+    }
     apply_ad9826_params(&g_params);
 
     for (size_t i = 0; i < sizeof(g_adc_params) / sizeof(g_adc_params[0]); i++)

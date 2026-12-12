@@ -14,6 +14,8 @@ typedef struct {
     bool full_seen;
 } scan_fifo_status_t;
 
+// Call before initialization or idle reconfiguration. Keeps USB and PIO clocks distinct.
+bool scan_engine_set_clock_khz(uint32_t timing_khz);
 void scan_engine_init(uint16_t exposure_ticks);
 void scan_engine_reconfigure(uint16_t exposure_ticks);
 

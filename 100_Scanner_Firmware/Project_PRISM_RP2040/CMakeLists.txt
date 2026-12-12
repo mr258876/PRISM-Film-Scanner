@@ -46,7 +46,6 @@ add_executable(Project_PRISM_RP2040
         persistent_params.c
 )
 
-pico_set_program_name(Project_PRISM_RP2040 "Project_PRISM_RP2040")
 pico_set_program_version(Project_PRISM_RP2040 "0.1")
 
 # Generate PIO header
@@ -84,5 +83,23 @@ target_link_libraries(Project_PRISM_RP2040
         hardware_uart
         AD9826_SPI
         )
+
+option(PRISM_USB_DIAGNOSTICS "Build enumeration probes instead of the normal scanner image" OFF)
+if (PRISM_USB_DIAGNOSTICS)
+    # Use the normal startup path with only the saved system clock overridden.
+    set_target_properties(Project_PRISM_RP2040 PROPERTIES OUTPUT_NAME PRISM_USB_125MHz)
+    pico_set_program_name(Project_PRISM_RP2040 "PRISM_USB_125MHz")
+    target_compile_definitions(Project_PRISM_RP2040 PRIVATE PRISM_USB_DIAGNOSTICS=1)
+
+    # Keep the real device, string, configuration and WinUSB descriptors.
+    add_executable(PRISM_USB_Only usb_only.c usb_descriptors.c)
+    target_include_directories(PRISM_USB_Only PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+    target_link_libraries(PRISM_USB_Only PRIVATE pico_stdlib tinyusb_device pico_unique_id)
+    pico_enable_stdio_uart(PRISM_USB_Only 0)
+    pico_enable_stdio_usb(PRISM_USB_Only 0)
+    pico_add_extra_outputs(PRISM_USB_Only)
+else()
+    pico_set_program_name(Project_PRISM_RP2040 "Project_PRISM_RP2040")
+endif()
 
 pico_add_extra_outputs(Project_PRISM_RP2040)

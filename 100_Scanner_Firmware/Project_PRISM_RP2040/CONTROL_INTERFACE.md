@@ -465,7 +465,11 @@ Default values currently compiled into firmware:
 - `prism.exposure_ticks = 1404`
 - `prism.sys_clock_khz = 125000`
 
-`prism.sys_clock_khz` controls the RP2040 system clock in kHz. The default is `125000`, the accepted range is `30000` to `200000`, and if a host stores a valid value in that range, the firmware reapplies it during boot before initializing the timing generators.
+The existing key `prism.sys_clock_khz` specifies the **scan timing rate** in kHz. Use its readback for exposure and row timing. The default is `125000`. Values outside `30000`–`200000` revert to the default.
+
+For scan rates below `52800`, the firmware runs the system clock at twice the requested rate and divides all four PIO clocks by two. At higher rates, including `52800`, the system and PIO clocks match. This follows [RP2040-E16](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf#page=635) for 48 MHz USB. For example, a stored value of `30000` reads back as `30000`, with a 60 MHz system clock and a 5 MHz FIFO clock at R26.
+
+The PLL must generate the required system frequency exactly. If it cannot, a live write returns `0xE9` and keeps the previous settings. On startup the firmware instead uses `125000` in RAM and leaves the stored parameters intact.
 
 The firmware hashes parameter keys internally with 32-bit FNV-1a. A host application must calculate the same hash for the string key before calling the get/set commands.
 

@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include "hardware/clocks.h"
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
@@ -30,6 +31,10 @@
 #define FIFO_WRITE_SM 2u
 #define FIFO_TXSTALL (1u << (PIO_FDEBUG_TXSTALL_LSB + FIFO_WRITE_SM))
 
+// RP2040-E16 requires clk_sys >= 1.1 * clk_usb (48 MHz) for reliable USB events.
+#define USB_MIN_SYS_CLOCK_KHZ 52800u
+
+static uint32_t g_pio_divider = 1;
 static uint32_t g_sm0_line_word;
 static uint32_t g_scan_lines = 1;
 static volatile bool g_scan_dma_active = false;
@@ -60,6 +65,20 @@ static inline uint32_t sm0_dma_irq_mask(void)
     return (1u << g_scan_dma_chan[0]);
 }
 
+bool scan_engine_set_clock_khz(uint32_t timing_khz)
+{
+    // The host uses the requested rate for exposure and line timing. Keep
+    // integer PIO cycles even for the slowest supported rate (30 MHz).
+    uint32_t divider = timing_khz < USB_MIN_SYS_CLOCK_KHZ ? 2u : 1u;
+    uint32_t sys_khz = timing_khz * divider;
+    if (sys_khz < USB_MIN_SYS_CLOCK_KHZ || !set_sys_clock_khz(sys_khz, false))
+    {
+        return false;
+    }
+    g_pio_divider = divider;
+    return true;
+}
+
 static void timing_gen_configure_sms(void)
 {
     PIO pio = pio0;
@@ -74,6 +93,13 @@ static void timing_gen_configure_sms(void)
     pio_sm_clear_fifos(pio, FIFO_WRITE_SM);
 
     ifclk_generate_program_init(pio, 3, g_ifclk_offset, FIFO_IFCLK_PIN);
+
+    // pio_sm_init resets CLKDIV. Apply the same divider on every restart
+    // before pio_enable_sm_mask_in_sync resets all four divider phases.
+    for (uint sm = 0; sm < 4; ++sm)
+    {
+        pio_sm_set_clkdiv_int_frac8(pio, sm, g_pio_divider, 0);
+    }
 }
 
 static void timing_gen_init(void)

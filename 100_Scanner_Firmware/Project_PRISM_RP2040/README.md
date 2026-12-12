@@ -61,7 +61,7 @@ In this project, we need to generate clock signals for the TCD1708 CCD, 2 AD9826
 | --- | --------------- | -------------------------------------------------------------------------------------------------------- | ------------------ |
 | 0   | 0-5             | Generates CCD clocks (SH, φ1, φ2, φ2B, RS, CP), sync to CY7C68013A's IFCLK                               | 15                 |
 | 1   | 12-18           | Generates ADC1/2 clocks (ADCCLK, CDSCLK2, CDSCLK1), as well as an exposure sync signal, sync to CCD clock | 8                  |
-| 2   | 19-21           | Generates SLWR and PKTEND for the CY7C68013A in sync with the CCD clock                                | 7                  |
+| 2   | 19, 21          | Generates SLWR and PKTEND for the CY7C68013A in sync with the CCD clock                                | 7                  |
 | 3   | 20              | Generates an always-on IFCLK clock for CY7C68013A                                                        | 2                  |
 
 Instead of assigning 1 SM per chip, we use SM1 to generate clocks for both ADCs because their timing is identical. This also saves 1 SM for generating `IFCLK` for the CY7C68013A USB FIFO buffer in synchronous mode.
@@ -147,33 +147,23 @@ SM1 controls the clock signals for both ADCs, which are configured in 1-channel 
 #### SM2
 ```asm
 .program fifo_line_generate_sync
-.side_set 3
+.side_set 1                                     ; SLWR (GPIO19). SET drives PKTEND (GPIO21).
 .wrap_target
+    set pins, 1                 [0] side 1       ; Startup and after a partial packet
 fifo_line_sync_init:
-    out y, 16                   [0] side 0b101   ;          SLWR high, PKTEND high
-    irq wait 4                  [3] side 0b111   ;          CLK Generation in idle                  CLK LHHH
-                                                 ; 0
-                                                 ; 1
-                                                 ; 2
-    out x, 16                   [2] side 0b100   ; 3        Load counter value=3801*2-1=7601, LLH SLWR low, prepare for bus sample     CLK LLL
-                                                 ; 4
-                                                 ; 5
-fifo_line_sync_loop:                             ;       GPIO 19(20)21
-    nop                         [2] side 0b110   ; 6    0   S0 - HHL CLK rising, sample bus data    CLK HHH
-                                                 ; 7    1       
-                                                 ; 8    2     
-    jmp x-- fifo_line_sync_loop [2] side 0b100   ; 9    3   S1 - HLL CLK falling                    CLK LLL
-                                                 ; 10   4     
-                                                 ; 11   5     
-fifo_line_sync_end:
-    jmp !y fifo_line_sync_init  [2] side 0b110   ;                                                  CLK HHH
-    nop                         [3] side 0b001   ;          PKTEND low CLK rising, execute flush    CLK LLLH
+    out y, 16                   [0] side 1       ; Stall with both strobes inactive
+    irq wait 4                  [3] side 1
+    out x, 16                   [2] side 0       ; Assert SLWR before the next IFCLK rising edge
+fifo_line_sync_loop:
+    jmp x-- fifo_line_sync_loop [5] side 0       ; One write per six PIO cycles
+    jmp !y fifo_line_sync_init  [2] side 0       ; Last write, skip PKTEND for full packets
+    set pins, 0                 [3] side 1       ; Assert PKTEND for four cycles
 .wrap
 ```
 
 The SM2 program reads two 16-bit values into registers `y` and `x` separately for each row. Register `x` works as the pixel-loop counter, like in SM0 and SM1, but its value is 7601 (`3801*2-1`) instead of 3800 because the ADCs sample the CCD outputs into 16-bit values. Register `y` is used as an indicator for manual packet send. The USB buffer is configured to send a packet every 512 bytes, but our ADCs produce 15206 bytes per row (7603 words: 7602 row words plus an extra 2 bytes when exiting the pixel loop, because we do not have enough time to pull `SLWR` high), which is not divisible by 512. Therefore, we use this indicator to send the extra bytes whenever we want to end a transaction.
 
-SM2 uses three consecutive side-set pins, GPIO19–21. Bit 0 controls `SLWR` and bit 2 controls `PKTEND`. SM3 supplies the free-running `IFCLK` on GPIO20.
+SM2 drives `SLWR` on GPIO19 with side-set and `PKTEND` on GPIO21 with `SET`. Only SM3 writes GPIO20, so waiting for data in SM2 cannot shorten the high portion of `IFCLK`. The six-cycle loop writes one word per rising edge. After a partial packet, one extra idle cycle restores `PKTEND` before SM2 waits for the next row.
 
 ![CY7C68013A Timing Sequence](../../Resources/CY7C68013A_Timing_Sequence.png)
 
@@ -242,15 +232,15 @@ Then, after the 14-clock delay, SM0 runs `irq clear 4` to wake up SM1 and SM2. S
 | 3             |            | 3             | S2 (ref. out) | delay 1/2        | out x               | 0   |
 | 4             |            | 4             | delay 1/2     | delay 1/2        | delay 1/2           |     |
 | 5             |            | 5             | delay 2/2     | S1 (ref. sample) | delay 2/2           |     |
-| 6             |            | 6             | S3            | delay 1/2        | S0 (ADC bus sample) | 1   |
-| 7             |            | 7             | delay 1/3     | delay 2/2        | delay 1/2           |     |
-| 8             |            | 8             | delay 2/3     | S2               | delay 1/2           |     |
-| 9             |            | 9             | delay 3/3     | delay 1          | S1                  | 0   |
-| 10            |            | 10            | S4 (sig. out) | S3 (sig. sample) | delay 1/2           |     |
-| 11            |            | 11            | delay 1       | delay 1          | delay 2/2           |     |
-| 12            | 1          | 0             | S0            | S4               | S0 (ADC bus sample) | 1   |
-| 13            |            | 1             | S1            | delay 1          | delay 1/2           |     |
-| 14            |            | 2             | S2            | S0               | delay 2/2           |     |
+| 6             |            | 6             | S3            | delay 1/2        | jmp x-- (sample)    | 1   |
+| 7             |            | 7             | delay 1/3     | delay 2/2        | delay 1/5           |     |
+| 8             |            | 8             | delay 2/3     | S2               | delay 2/5           |     |
+| 9             |            | 9             | delay 3/3     | delay 1          | delay 3/5           | 0   |
+| 10            |            | 10            | S4 (sig. out) | S3 (sig. sample) | delay 4/5           |     |
+| 11            |            | 11            | delay 1       | delay 1          | delay 5/5           |     |
+| 12            | 1          | 0             | S0            | S4               | jmp x-- (sample)    | 1   |
+| 13            |            | 1             | S1            | delay 1          | delay 1/5           |     |
+| 14            |            | 2             | S2            | S0               | delay 2/5           |     |
 
 Here SM0 has an extra `MOS delay`, which is not an actual instruction. It is the approximately 8 ns delay of the UCC27524 MOS driver, and we include it here because it helps the SMs line up in the real hardware.
 
@@ -260,14 +250,14 @@ For the remaining pixel clocks, the sequence is identical to CLK#3-12. After tha
 
 | Absolute CLK# | Pixel CLK# | Relative CLK# | SM0            | SM1              | SM2                 | SM3 |
 | ------------- | ---------- | ------------- | -------------- | ---------------- | ------------------- | --- |
-| 45600         | 3800       | 10            | S4 (sig. out)  | S3 (sig. sample) | delay 1/2           | 0   |
-| 45601         |            | 11            | delay 1        | delay 1          | delay 2/2           |     |
-| 45602         | X          |               | set pins       | S4               | S0 (ADC bus sample) | 1   |
-| 45603         |            |               | delay 1        | delay 1          | delay 1/2           |     |
-| 45604         |            |               | set pins       | ...              | delay 2/2           |     |
-| 45605         |            |               | delay 1        |                  | S1                  | 0   |
-| 45606         |            |               | set pins       |                  | delay 1/2           |     |
-| 45607         |            |               | delay 1/15     |                  | delay 2/2           |     |
+| 45600         | 3800       | 10            | S4 (sig. out)  | S3 (sig. sample) | delay 4/5           | 0   |
+| 45601         |            | 11            | delay 1        | delay 1          | delay 5/5           |     |
+| 45602         | X          |               | set pins       | S4               | jmp x-- (sample)    | 1   |
+| 45603         |            |               | delay 1        | delay 1          | delay 1/5           |     |
+| 45604         |            |               | set pins       | ...              | delay 2/5           |     |
+| 45605         |            |               | delay 1        |                  | delay 3/5           | 0   |
+| 45606         |            |               | set pins       |                  | delay 4/5           |     |
+| 45607         |            |               | delay 1/15     |                  | delay 5/5           |     |
 | 45608         |            |               | delay 2/15     |                  | ...                 | 1   |
 | ...           |            |               | ...            |                  |                     | ... |
 | 45631         |            |               | delay 15/15    |                  |                     | 1   |
@@ -279,7 +269,7 @@ For the remaining pixel clocks, the sequence is identical to CLK#3-12. After tha
 | 45647         |            |               | out x          |                  |                     | 0   |
 | 45648         |            |               | delay 6*(x+1)  |                  |                     | 1   |
 
-Here we assume `Exposure ticks` is 0, which gives the minimum pre-`SH` integration delay of `6*(x+1)` clocks. The reason this delay is designed as `6*(x+1)` is that 6 clock cycles make SM3 run one full cycle. We use the available delay in line preparation to align SM0 with SM3, which makes the following instructions much easier to align. After the `Exposure ticks` delay, the `SH` high pulse itself still remains fixed at 1152 ns.
+Here we assume `Exposure ticks` is 0, which gives the minimum pre-`SH` integration delay of `6*(x+1)` clocks. The reason this delay is designed as `6*(x+1)` is that 6 clock cycles make SM3 run one full cycle. We use the available delay in line preparation to align SM0 with SM3, which makes the following instructions much easier to align. After the `Exposure ticks` delay, the `SH` high pulse lasts 144 PIO cycles (1152 ns at 125 MHz).
 
 | Absolute CLK# | Pixel CLK# | Relative CLK# | SM0              | SM1              | SM2              | SM3                 |
 | ------------- | ---------- | ------------- | ---------------- | ---------------- | ---------------- | ------------------- |
@@ -309,7 +299,7 @@ For a full timing sequence, please check [State Machine Sequence.xlsx](<State Ma
 
 Following the timing tables above, the current settings require 45828 clocks for each scan row when `Exposure ticks = 0`.
 
-These timing numbers assume the default `125MHz` RP2040 system clock. If you store a different `prism.sys_clock_khz` value through the control interface, the firmware reapplies that frequency on boot and the real-time exposure/readout durations scale with the new clock.
+These timing numbers assume the default 125 MHz PIO scan clock. Exposure and readout durations scale inversely with the scan rate stored in `prism.sys_clock_khz`.
 
 Here is a quick lookup table if you want to change the line exposure time.
 
@@ -330,9 +320,9 @@ Here is a quick lookup table if you want to change the line exposure time.
 
 ### System Clock
 
-The RP2040 can be overclocked fairly easily, and no extra hardware changes are required as long as the clock speed stays at or below 270 MHz. However, pushing the clock too far will break the timing design, and the ADCs may no longer sample the correct voltages. This section is included mainly as a record; overclocking is not recommended for normal use. As the frequency increases, you may need to reduce both ADC offset and gain to keep the system running correctly.
+Reducing the scan rate allows longer exposure times. The [control interface](CONTROL_INTERFACE.md) retains the key `prism.sys_clock_khz` for that rate. Below 52.8 MHz, the firmware doubles the system frequency and sets every PIO divider to 2. This keeps the system clock at least 10% above the USB clock as recommended by [RP2040-E16](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf#page=635).
 
-Besides overclocking, underclocking is now also supported. You may reduce the system clock to get longer exposure times.
+At 30 MHz scan timing, the system runs at 60 MHz and GPIO20 outputs a 5 MHz clock with three PIO cycles high and three low. At the default rate, GPIO20 outputs about 20.83 MHz. System frequencies above 133 MHz exceed the RP2040 rating and may also violate ADC timing.
 
 | clock frequency | exposure ticks | row clock cycles | time per frame (ms) | shutter speed | data rate   |
 | --------------- | -------------- | ---------------- | ------------------- | ------------- | ----------- |

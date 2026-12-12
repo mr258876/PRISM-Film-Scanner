@@ -9,6 +9,8 @@ Prebuilt firmware files:
 
 Install the RP2040 image first, then the FX2 EEPROM image. The RP2040 must release GPIO22 before the FX2 drives PA7/FLAGD on the same wire. Use both images together for [EP2 FIFO full detection](Project_PRISM_RP2040/CONTROL_INTERFACE.md#0x34---get-fifo-status).
 
+On [revision 0.2](../100_Scanner_Hardware/README.md#usb-connections-on-revision-02), connect both USB ports for programming. USB1 carries RP2040 data and feeds the analog supplies. USB2 provides the 3.3 V supply through U4 and carries FX2 data. Follow the board's power-up sequence before running scanner firmware.
+
 ## Manually clear the image buffer
 
 Use this after an interrupted scan or a FIFO full error when you want to **discard all unread image data**, including a partial USB packet. Data already transferred to the PC is unaffected.
