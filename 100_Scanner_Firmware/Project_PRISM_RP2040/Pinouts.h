@@ -36,6 +36,8 @@
 #define FIFO_PKTEND_PIN     21
 #define FIFO_FULL_PIN       22  // FIFO_SLCS net, now FX2 PA7 / FLAGD (EP2 full, active low)
 
+#define ANALOG_POWER_GOOD_PIN 27  // U16 Y, active high on revision 0.2
+
 #define PERICONTROL_UART_TX_PIN 28
 #define PERICONTROL_UART_RX_PIN 29
 

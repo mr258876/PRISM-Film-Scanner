@@ -16,6 +16,7 @@
 #include "pico/stdlib.h"
 
 #include "Pinouts.h"
+#include "adc_control.h"
 #include "prism.pio.h"
 
 #define PRISM_SH_TICKS_PER_LINE 11UL
@@ -79,14 +80,24 @@ bool scan_engine_set_clock_khz(uint32_t timing_khz)
     return true;
 }
 
+static void configure_sensor_sms(void)
+{
+    line_sig_generate_program_init(pio0, 0, g_line_sig_offset, CCD_CLK_SH_PIN);
+    cds_line_generate_program_init(pio0, 1, g_cds_line_offset, ADC2_ADCCLK_PIN);
+}
+
 static void timing_gen_configure_sms(void)
 {
     PIO pio = pio0;
 
-    line_sig_generate_program_init(pio, 0, g_line_sig_offset, CCD_CLK_SH_PIN);
+    // Only the FIFO interface runs on the digital supply. Leave the CCD and
+    // ADC pins as inputs until both supplies are stable and SPI setup is done.
+    bool powered = adc_control_ready();
+    if (powered)
+    {
+        configure_sensor_sms();
+    }
     pio_sm_clear_fifos(pio, 0);
-
-    cds_line_generate_program_init(pio, 1, g_cds_line_offset, ADC2_ADCCLK_PIN);
     pio_sm_clear_fifos(pio, 1);
 
     fifo_line_generate_sync_program_init(pio, FIFO_WRITE_SM, g_fifo_line_offset, FIFO_SLWR_PIN);
@@ -100,6 +111,7 @@ static void timing_gen_configure_sms(void)
     {
         pio_sm_set_clkdiv_int_frac8(pio, sm, g_pio_divider, 0);
     }
+    pio_enable_sm_mask_in_sync(pio, powered ? 0b1111 : 0b1100);
 }
 
 static void timing_gen_init(void)
@@ -117,8 +129,6 @@ static void timing_gen_init(void)
     pio_sm_claim(pio, 3);
 
     timing_gen_configure_sms();
-
-    pio_enable_sm_mask_in_sync(pio, 0b1111);
 }
 
 static void timing_gen_reinit(void)
@@ -130,8 +140,6 @@ static void timing_gen_reinit(void)
     pio_interrupt_clear(pio, 5);
 
     timing_gen_configure_sms();
-
-    pio_enable_sm_mask_in_sync(pio, 0b1111);
 }
 
 static void warmup_dma_fill_buffer(void)
@@ -339,6 +347,18 @@ void scan_engine_init(uint16_t exposure_ticks)
     scan_dma_init();
 }
 
+void scan_engine_enable_sensor_clocks(void)
+{
+    // SM2/3 already run from the digital supply. Starting the sensor must
+    // not stop the external IFCLK or toggle the FX2 write strobes.
+    configure_sensor_sms();
+    for (uint sm = 0; sm < 2; ++sm)
+    {
+        pio_sm_set_clkdiv_int_frac8(pio0, sm, g_pio_divider, 0);
+    }
+    pio_enable_sm_mask_in_sync(pio0, 0b1111);
+}
+
 void scan_engine_reconfigure(uint16_t exposure_ticks)
 {
     g_sm0_line_word = sm0_line_word(exposure_ticks);
@@ -375,19 +395,24 @@ bool scan_engine_warmup_enabled(void)
     return g_warmup_active;
 }
 
+static void clear_idle_scan_buffers(void)
+{
+    // No DMA writer may be active here. Keep IFCLK running and the idle
+    // SLWR/PKTEND levels unchanged. The host resets the FX2 image FIFO.
+    dma_clear_runtime_buffers();
+    for (uint sm = 0; sm < SCAN_DMA_SM_COUNT; ++sm)
+    {
+        pio_sm_clear_fifos(pio0, sm);
+    }
+}
+
 bool scan_engine_prepare_buffer_clear(void)
 {
     if (scan_engine_is_scanning() || g_warmup_active)
     {
         return false;
     }
-
-    // Keep SM3 running so the FX2 has IFCLK throughout its EP2 reset.
-    dma_clear_runtime_buffers();
-    for (uint sm = 0; sm < SCAN_DMA_SM_COUNT; ++sm)
-    {
-        pio_sm_clear_fifos(pio0, sm);
-    }
+    clear_idle_scan_buffers();
     return true;
 }
 
@@ -402,14 +427,18 @@ bool scan_engine_set_lines(uint32_t lines)
     return true;
 }
 
-void scan_engine_start_warmup(void)
+bool scan_engine_start_warmup(void)
 {
+    if (!adc_control_ready())
+    {
+        return false;
+    }
     uint32_t irq_state = save_and_disable_interrupts();
 
     if (g_warmup_active)
     {
         restore_interrupts(irq_state);
-        return;
+        return true;
     }
 
     timing_gen_reinit();
@@ -420,6 +449,7 @@ void scan_engine_start_warmup(void)
     warmup_dma_start_chunk();
 
     restore_interrupts(irq_state);
+    return true;
 }
 
 bool scan_engine_start(uint32_t *target)
@@ -431,7 +461,7 @@ bool scan_engine_start(uint32_t *target)
     g_scan_completed_lines = 0;
     gpio_acknowledge_irq(FIFO_FULL_PIN, GPIO_IRQ_EDGE_FALL);
     g_fifo_full_seen = !gpio_get(FIFO_FULL_PIN);
-    if (g_fifo_full_seen)
+    if (g_fifo_full_seen || !adc_control_ready())
     {
         restore_interrupts(irq_state);
         return false;
@@ -441,13 +471,17 @@ bool scan_engine_start(uint32_t *target)
     {
         dma_channel_abort(g_scan_dma_chan[0]);
     }
+    clear_idle_scan_buffers();
+    if (g_warmup_active)
+    {
+        // The IRQ handler resumes warmup after queuing the last scan bank.
+        warmup_dma_fill_buffer();
+    }
 
     g_scan_prepared_lines = 0;
 
     g_scan_dma_running_bank = 0;
     g_scan_dma_pending_bank = 1;
-    g_scan_bank_lines[0] = 0;
-    g_scan_bank_lines[1] = 0;
 
     scan_dma_update_active_mask();
     scan_dma_prepare_bank(g_scan_dma_running_bank);

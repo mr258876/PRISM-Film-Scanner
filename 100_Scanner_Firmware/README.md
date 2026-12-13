@@ -11,6 +11,10 @@ Install the RP2040 image first, then the FX2 EEPROM image. The RP2040 must relea
 
 On [revision 0.2](../100_Scanner_Hardware/README.md#usb-connections-on-revision-02), connect both USB ports for programming. USB1 carries RP2040 data and feeds the analog supplies. USB2 provides the 3.3 V supply through U4 and carries FX2 data. Follow the board's power-up sequence before running scanner firmware.
 
+## Automatic clearing before scans
+
+Use the updated PRISM Utility with the FX2 firmware that supports [vendor request 0x35](Project_PRISM_CY7C68013A/README.md#clear-the-ep2-image-fifo). The utility clears the EP2 image FIFO before arming each scan or segment and stops if clearing fails. The RP2040 clears its own timing buffers on every accepted start. Other clients must issue the FX2 request themselves because GPIO22 only indicates a full FIFO.
+
 ## Manually clear the image buffer
 
 Use this after an interrupted scan or a FIFO full error when you want to **discard all unread image data**, including a partial USB packet. Data already transferred to the PC is unaffected.

@@ -9,8 +9,7 @@
 
 #include "pico/stdlib.h"
 
-#include "AD9826_SPI/AD9826_SPI.h"
-#include "Pinouts.h"
+#include "adc_control.h"
 #include "prism_defaults.h"
 #include "scan_engine.h"
 #include "wire_format.h"
@@ -23,35 +22,6 @@ static prism_params_t g_params;
 static bool g_params_dirty = false;
 static uint64_t g_params_save_deadline_us = 0;
 
-static AD9826_SPI_Handle g_adc1 = {
-    .adcclk_pin = ADC1_ADCCLK_PIN,
-    .clk_pin = ADC1_SPI_SCLK_PIN,
-    .data_pin = ADC1_SPI_DATA_PIN,
-    .load_pin = ADC1_SPI_LOAD_PIN,
-};
-
-static AD9826_SPI_Handle g_adc2 = {
-    .adcclk_pin = ADC2_ADCCLK_PIN,
-    .clk_pin = ADC2_SPI_SCLK_PIN,
-    .data_pin = ADC2_SPI_DATA_PIN,
-    .load_pin = ADC2_SPI_LOAD_PIN,
-};
-
-// Read these parameters directly from the ADC to report the live register values.
-typedef struct {
-    const char *key;
-    AD9826_SPI_Handle *adc;
-    uint8_t reg;
-    uint32_t hash;
-} adc_param_t;
-
-static adc_param_t g_adc_params[] = {
-    {"prism.adc1.gain",   &g_adc1, AD9826_REG_GAIN_B,   0},
-    {"prism.adc1.offset", &g_adc1, AD9826_REG_OFFSET_B, 0},
-    {"prism.adc2.gain",   &g_adc2, AD9826_REG_GAIN_G,   0},
-    {"prism.adc2.offset", &g_adc2, AD9826_REG_OFFSET_G, 0},
-};
-
 static void normalize_params(prism_params_t *params)
 {
     if (params->sys_clock_khz < PRISM_MIN_SYS_CLOCK_KHZ ||
@@ -59,46 +29,6 @@ static void normalize_params(prism_params_t *params)
     {
         params->sys_clock_khz = PRISM_DEFAULT_SYS_CLOCK_KHZ;
     }
-}
-
-static void apply_ad9826_params(const prism_params_t *params)
-{
-    ad9826_spi_init_handle(&g_adc1);
-    ad9826_write_data_handle(&g_adc1, AD9826_REG_CONFIG, 0b001011000); // 2 V input, single channel
-    ad9826_write_data_handle(&g_adc1, AD9826_REG_MUX, 0b010010000);    // B channel
-    ad9826_write_data_handle(&g_adc1, AD9826_REG_GAIN_B, params->adc1_gain & AD9826_REG_DATA_MASK);
-    ad9826_write_data_handle(&g_adc1, AD9826_REG_OFFSET_B, params->adc1_offset & AD9826_REG_DATA_MASK);
-
-    ad9826_spi_init_handle(&g_adc2);
-    ad9826_write_data_handle(&g_adc2, AD9826_REG_CONFIG, 0b001011000);
-    ad9826_write_data_handle(&g_adc2, AD9826_REG_MUX, 0b010100000);    // G channel
-    ad9826_write_data_handle(&g_adc2, AD9826_REG_GAIN_G, params->adc2_gain & AD9826_REG_DATA_MASK);
-    ad9826_write_data_handle(&g_adc2, AD9826_REG_OFFSET_G, params->adc2_offset & AD9826_REG_DATA_MASK);
-
-    ad9826_spi_deinit_handle(&g_adc1);
-    ad9826_spi_deinit_handle(&g_adc2);
-}
-
-static bool read_param(usb_response_t *rsp)
-{
-    for (size_t i = 0; i < sizeof(g_adc_params) / sizeof(g_adc_params[0]); i++)
-    {
-        const adc_param_t *param = &g_adc_params[i];
-        if (param->hash == rsp->key_hash)
-        {
-            ad9826_spi_init_handle(param->adc);
-            uint16_t value = ad9826_read_data_handle(param->adc, param->reg) & AD9826_REG_DATA_MASK;
-            ad9826_spi_deinit_handle(param->adc);
-
-            rsp->param_type = USB_PARAM_TYPE_U16;
-            rsp->param_len = 2u;
-            encode_u16_le(rsp->param_data, value);
-            return true;
-        }
-    }
-
-    return prism_param_get_by_hash(&g_params, rsp->key_hash, &rsp->param_type,
-                                   &rsp->param_len, rsp->param_data);
 }
 
 static uint8_t set_param(const usb_command_t *cmd)
@@ -141,9 +71,18 @@ static uint8_t set_param(const usb_command_t *cmd)
         return USB_STATUS_PAYLOAD_INVALID;
     }
 
+    if (adc_control_is_param(cmd->key_hash))
+    {
+        if (!adc_control_apply(&next))
+        {
+            return USB_STATUS_HW_ERROR;
+        }
+    }
+    else
+    {
+        scan_engine_reconfigure(next.exposure_ticks);
+    }
     g_params = next;
-    apply_ad9826_params(&g_params);
-    scan_engine_reconfigure(g_params.exposure_ticks);
     g_params_dirty = true;
     g_params_save_deadline_us = time_us_64() + ((uint64_t)PRISM_PARAMS_SAVE_DEBOUNCE_MS * 1000u);
     return USB_STATUS_OK;
@@ -165,12 +104,7 @@ void runtime_params_init(void)
         g_params.sys_clock_khz = PRISM_DEFAULT_SYS_CLOCK_KHZ;
         (void)scan_engine_set_clock_khz(g_params.sys_clock_khz);
     }
-    apply_ad9826_params(&g_params);
-
-    for (size_t i = 0; i < sizeof(g_adc_params) / sizeof(g_adc_params[0]); i++)
-    {
-        g_adc_params[i].hash = prism_param_hash_key(g_adc_params[i].key);
-    }
+    adc_control_init();
 }
 
 const prism_params_t *runtime_params_current(void)
@@ -181,6 +115,12 @@ const prism_params_t *runtime_params_current(void)
 void runtime_params_process_command(const usb_command_t *cmd, usb_response_t *rsp)
 {
     rsp->key_hash = cmd->key_hash;
+    bool adc_param = adc_control_is_param(cmd->key_hash);
+    if (adc_param && !adc_control_ready())
+    {
+        rsp->status = USB_STATUS_HW_ERROR;
+        return;
+    }
     if (cmd->type == USB_CMD_SET_PARAM_BY_HASH)
     {
         rsp->status = set_param(cmd);
@@ -190,7 +130,20 @@ void runtime_params_process_command(const usb_command_t *cmd, usb_response_t *rs
         }
     }
 
-    if (!read_param(rsp))
+    if (adc_param)
+    {
+        uint16_t value;
+        if (!adc_control_read(cmd->key_hash, &value))
+        {
+            rsp->status = USB_STATUS_HW_ERROR;
+            return;
+        }
+        rsp->param_type = USB_PARAM_TYPE_U16;
+        rsp->param_len = 2u;
+        encode_u16_le(rsp->param_data, value);
+    }
+    else if (!prism_param_get_by_hash(&g_params, rsp->key_hash, &rsp->param_type,
+                                      &rsp->param_len, rsp->param_data))
     {
         rsp->status = USB_STATUS_PARAM_NOT_FOUND;
     }

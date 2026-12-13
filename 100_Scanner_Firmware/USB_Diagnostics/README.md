@@ -17,7 +17,8 @@ In normal firmware, check IFCLK at R26 against the stored scan rate divided by s
 
 | Observation | Next check |
 | --- | --- |
-| Control appears only after SW2 or delayed startup | Check the 3.3 V startup waveform at C31, 5V_CLK at H1 pin 1 and A5V at C76. GPIO27 reports U16's combined supply status. The firmware currently configures the ADCs without waiting for these rails. |
+| Control appears only after SW2 or delayed startup | Check the 3.3 V startup waveform at C31, 5V_CLK at H1 pin 1 and A5V at C76. USB enumeration can proceed while the firmware waits for GPIO27. |
+| Control appears but ADC commands or warmup return `0xEE` | Check U16 output at GPIO27. It must stay high for 10 ms before both ADCs are configured. A falling edge restarts the wait. |
 | Both probes work, normal firmware fails | Check the saved system clock and stability at that frequency. Normal UF2 updates can leave an old clock setting in flash. |
 | USB-only works, 125 MHz fails | Check the supply during peripheral startup and probe GPIO20 at R26 for continuous IFCLK near 20.83 MHz. This clock shows that PIO startup was reached. |
 | USB-only fails and a serial example works under the same conditions | Compare USB reset and the first GET_DESCRIPTOR transfers, try a second host and check 3.3 V and the USB signals. The failure precedes WinUSB driver binding if the host never reads the VID/PID. |

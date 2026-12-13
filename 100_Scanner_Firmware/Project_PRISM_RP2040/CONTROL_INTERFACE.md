@@ -8,6 +8,7 @@ This document describes the current USB vendor interface exposed by the RP2040 f
 - Product ID: `0x619D`
 - Product string: `Project PRISM Control Interface`
 - Transport: TinyUSB vendor interface with one OUT endpoint and one IN endpoint
+- USB 2.0 configuration: bus powered, `bMaxPower = 0xFA` (250 units of 2 mA, or 500 mA)
 
 ## Frame Format
 
@@ -51,6 +52,12 @@ For command semantics in this document:
 - The USB `status` byte indicates whether the board100-side transaction completed successfully.
 - For setter-style commands, a successful response payload represents the value that is now stored or in effect after validation / normalization, not merely a blind echo of the request bytes.
 - If a host needs an explicit post-write confirmation of current subordinate state, it should call the corresponding `Get State` command after a successful setter response.
+
+### Analog power on revision 0.2
+
+USB enumeration and IFCLK start independently of the analog supply. After GPIO27 has stayed high for 10 ms, the firmware programs both AD9826s with the current configuration, input selection, gain and offset. While waiting, ADC parameter reads and writes, warmup and scan starts return `HW_ERROR` (`0xEE`). Clock and exposure settings remain accessible when idle.
+
+If GPIO27 drops, the firmware stops warmup and acquisition, releases the sensor pins and invalidates the ADC configuration. A scan in progress ends with a `0x30` error response. Discard that capture. When power stabilizes the ADCs are configured again. Issue a fresh start to resume scanning.
 
 ### `0x20` - Get Parameter By Hash
 
@@ -101,7 +108,9 @@ The response echoes back the stored value after validation.
 +----------------------+-------------------------+
 ```
 
-An accepted scan first returns `OK` with zero completed lines. The second `0x30` response follows the final FIFO write. Check the status even when both line counts match.
+For each scan or segment, first wait for a successful `SET_SCAN_LINES` response. Send the [FX2 EP2 clear request](../Project_PRISM_CY7C68013A/README.md#clear-the-ep2-image-fifo) to the image device (`1D50:619C`, vendor OUT `40 35 00 00 00 00 00 00`), flush stale host data, arm the image read and only then send `0x30` to the control device. Abort the start if the reset fails. Warmup may stay enabled. The manual RP2040 command `0x35` is separate and is unnecessary for an automatic start.
+
+Each accepted `0x30` clears the RP2040 DMA buffers and SM0–2 FIFOs before queuing the first bank. SM3 keeps generating IFCLK. The first response returns `OK` with zero completed lines. The second reports completion or failure. Check the status even when both line counts match.
 
 - If the FX2 EP2 FIFO is full at start, the only response is `HW_ERROR` (`0xEE`) with zero completed lines. No scan DMA starts.
 - If EP2 signals full during a scan, the RP2040 keeps the CCD clocks running and returns `HW_ERROR` in the final response. The line counts describe generated lines. Discard the image because its integrity is uncertain.
