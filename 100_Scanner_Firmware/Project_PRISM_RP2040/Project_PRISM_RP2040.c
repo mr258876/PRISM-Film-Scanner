@@ -7,6 +7,7 @@
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 
+#include "adc_control.h"
 #include "pericontrol_commands.h"
 #include "pericontrol_link.h"
 #include "runtime_params.h"
@@ -50,7 +51,10 @@ static void process_scan_command(const usb_command_t *cmd, usb_response_t *rsp)
         return;
 
     case USB_CMD_START_WARMUP:
-        scan_engine_start_warmup();
+        if (!scan_engine_start_warmup())
+        {
+            rsp->status = USB_STATUS_HW_ERROR;
+        }
         break;
 
     case USB_CMD_STOP_SCAN:
@@ -97,6 +101,30 @@ static void process_usb_command(const usb_command_t *cmd)
     usb_task_send_blocking(&rsp);
 }
 
+static void service_analog_power(void)
+{
+    if (!adc_control_poll(runtime_params_current()))
+    {
+        return;
+    }
+    if (adc_control_ready())
+    {
+        scan_engine_enable_sensor_clocks();
+        return;
+    }
+
+    // A power interruption invalidates the whole capture. Save progress before
+    // STOP clears the counters and do not resume a partial scan on power return.
+    bool interrupted = scan_engine_is_scanning();
+    usb_response_t error = {.opcode = USB_CMD_START_SCAN, .status = USB_STATUS_HW_ERROR};
+    scan_engine_get_progress(&error.target_scan_lines, &error.completed_scan_lines);
+    scan_engine_stop();
+    if (interrupted)
+    {
+        usb_task_send_blocking(&error);
+    }
+}
+
 static void send_scan_completion(void)
 {
     uint32_t target, completed;
@@ -107,7 +135,7 @@ static void send_scan_completion(void)
     }
 
     usb_response_t done = {
-        .status = fifo_full_seen ? USB_STATUS_HW_ERROR : USB_STATUS_OK,
+        .status = (fifo_full_seen || !adc_control_ready()) ? USB_STATUS_HW_ERROR : USB_STATUS_OK,
         .opcode = USB_CMD_START_SCAN,
         .target_scan_lines = target,
         .completed_scan_lines = completed,
@@ -126,9 +154,11 @@ int main(void)
 
     multicore_launch_core1(usb_task_core1_main);
 
+    service_analog_power();
     while (true)
     {
         pericontrol_event_step();
+        service_analog_power();
 
         usb_command_t cmd;
         if (usb_task_try_recv(&cmd))

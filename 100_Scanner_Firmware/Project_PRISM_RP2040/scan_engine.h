@@ -17,6 +17,8 @@ typedef struct {
 // Call before initialization or idle reconfiguration. Keeps USB and PIO clocks distinct.
 bool scan_engine_set_clock_khz(uint32_t timing_khz);
 void scan_engine_init(uint16_t exposure_ticks);
+// Attach SM0/1 after the ADCs have been powered and configured.
+void scan_engine_enable_sensor_clocks(void);
 void scan_engine_reconfigure(uint16_t exposure_ticks);
 
 bool scan_engine_is_scanning(void);
@@ -26,11 +28,11 @@ scan_fifo_status_t scan_engine_fifo_status(void);
 bool scan_engine_prepare_buffer_clear(void);
 // Warmup stays enabled while a scan temporarily takes over the DMA channels.
 bool scan_engine_warmup_enabled(void);
-void scan_engine_start_warmup(void);
+bool scan_engine_start_warmup(void);
 
 // A zero line count is rejected and leaves the previous setting intact.
 bool scan_engine_set_lines(uint32_t lines);
-// Returns false if the FX2 FIFO is already full. Always reports the requested target.
+// Requires a powered sensor and a non-full FX2. Always reports the requested target.
 bool scan_engine_start(uint32_t *target);
 void scan_engine_stop(void);
 
