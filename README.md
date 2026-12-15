@@ -31,10 +31,9 @@ This project aims to develop an open-source high-resolution film scanner. The su
 - Finished - Film holder & feeding system proof of concept (Apr 11, 2026)
 - Finished - Auto focus system (Apr 17, 2026)
 - Finished - Initial system test run (Apr 24, 2026)
-  ![Initial Test Run](/Resources/Initial_Test_Run.jpg)
-
+- ~~Cancelled - Sensor circuit optimization~~ (Dec 15, 2026)
+   - Random noise from the CCD itself had been confirmed the main noise source, after power system redesign. Both original and the new board are supported, there are no obvious noise difference.
 - In progress - Control software
-- Planned - Sensor circuit optimization
 
 
 ## Getting Started
