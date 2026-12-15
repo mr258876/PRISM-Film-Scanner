@@ -1,6 +1,6 @@
 # Project PRISM Firmwares
 
-This folder contains firmware for the RP2040 timing generator and the CY7C68013A USB FIFO buffer used in Project PRISM. Prebuilt images for the current prototype are also provided in this folder.
+This folder contains firmware for the RP2040 timing generator and the CY7C68013A USB FIFO buffer used in Project PRISM. The same images support both board versions.
 
 Prebuilt firmware files:
 
@@ -9,7 +9,8 @@ Prebuilt firmware files:
 
 Install the RP2040 image first, then the FX2 EEPROM image. The RP2040 must release GPIO22 before the FX2 drives PA7/FLAGD on the same wire. Use both images together for [EP2 FIFO full detection](Project_PRISM_RP2040/CONTROL_INTERFACE.md#0x34---get-fifo-status).
 
-On [revision 0.2](../100_Scanner_Hardware/README.md#usb-connections-on-revision-02), connect both USB ports for programming. USB1 carries RP2040 data and feeds the analog supplies. USB2 provides the 3.3 V supply through U4 and carries FX2 data. Follow the board's power-up sequence before running scanner firmware.
+- On [v1](../100_Scanner_Hardware/v1/README.md#bring-up-guide), leave H2 pin 5 (GPIO27) open and check A5V before startup.
+- On [v2](../100_Scanner_Hardware/v2/README.md#usb-connections-on-revision-02), connect both USB ports for programming. USB1 carries RP2040 data and feeds the analog supplies. USB2 powers the RP2040 through U4 and carries FX2 data.
 
 ## Automatic clearing before scans
 

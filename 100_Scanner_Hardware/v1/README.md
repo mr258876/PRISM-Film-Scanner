@@ -1,14 +1,11 @@
-# Project PRISM Hardware
-
-This folder contains hardware design files of Project PRISM.
+# Project PRISM Hardware (v1)
 
 ## Hardware Requirements
 
-The committed hardware files describe the current RP2040-based prototype revision. Before building, review these files first:
-
-- `SCH_PRISM RP2040_2026-03-07.pdf` - exported schematic of the current prototype.
+- `SCH_PRISM RP2040_2026-03-07.pdf` - v1 schematic.
+- `Netlist_PRISM_RP2040_2026-04-14.enet` - exported netlist.
 - `Gerber_PRISM_RP2040_260307_2026-03-07.zip` - PCB manufacturing package.
-- `EadyEDA/` - source design files.
+- `EasyEDA/` - source design files.
 
 Core devices referenced by the repository and firmware documentation:
 
@@ -22,17 +19,15 @@ This is still a development-stage design. Optical parts, illumination, autofocus
 
 ## Bring-up Guide
 
-Use this as a minimal prototype bring-up checklist.
+Leave **H2 pin 5 (GPIO27) open**. The internal pull-up allows ADC setup after 10 ms. This board cannot detect loss of A5V, so check A5V before running the firmware.
+
+If R36 (0 Ω) is fitted, it connects the two USB VBUS pins. Avoid connecting two independent 5 V sources to these ports.
 
 1. Inspect the schematic PDF and confirm your assembled board matches the committed revision.
-2. Program the RP2040 using the workflow documented in `../100_Scanner_Firmware/Project_PRISM_RP2040/README.md`.
-3. Program the CY7C68013A EEPROM using the workflow documented in `../100_Scanner_Firmware/Project_PRISM_CY7C68013A/README.md`.
+2. [Flash the RP2040 firmware](../../100_Scanner_Firmware/README.md#flashing-firmware-for-rp2040).
+3. [Program the CY7C68013A EEPROM](../../100_Scanner_Firmware/README.md#flashing-firmware-for-cy7c68013a).
 4. Connect the board to the host PC and verify that the RP2040 USB control interface enumerates as `VID 0x1D50` and `PID 0x619D`.
-5. Use the command protocol documented in `../100_Scanner_Firmware/Project_PRISM_RP2040/CONTROL_INTERFACE.md` to:
-   - read back persisted parameters,
-   - set scan line count,
-   - start warmup or scan commands,
-   - stop acquisition if needed.
+5. Use the [control interface](../../100_Scanner_Firmware/Project_PRISM_RP2040/CONTROL_INTERFACE.md) to read saved parameters, set the line count and test warmup, scan and stop commands.
 6. Bring up the analog/optical path only after digital control and USB communication are confirmed working.
 
 Known limitations for this stage:

@@ -28,3 +28,4 @@ gcc -std=gnu11 -I . -I "$out" -iquote "$src" \
 export UBSAN_OPTIONS=halt_on_error=1
 timeout 10 "$out/test"
 timeout 10 "$out/test" --boot-powered
+timeout 10 "$out/test" --v1

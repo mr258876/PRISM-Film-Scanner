@@ -53,9 +53,11 @@ For command semantics in this document:
 - For setter-style commands, a successful response payload represents the value that is now stored or in effect after validation / normalization, not merely a blind echo of the request bytes.
 - If a host needs an explicit post-write confirmation of current subordinate state, it should call the corresponding `Get State` command after a successful setter response.
 
-### Analog power on revision 0.2
+### Analog power and ADC startup
 
-USB enumeration and IFCLK start independently of the analog supply. After GPIO27 has stayed high for 10 ms, the firmware programs both AD9826s with the current configuration, input selection, gain and offset. While waiting, ADC parameter reads and writes, warmup and scan starts return `HW_ERROR` (`0xEE`). Clock and exposure settings remain accessible when idle.
+On v1, the internal pull-up holds GPIO27 high when H2 pin 5 is open. The host cannot detect loss of A5V through this input. On v2, U16 drives GPIO27. USB enumeration and IFCLK can start before the analog supply is ready.
+
+After GPIO27 has stayed high for 10 ms, the firmware programs both AD9826s with the current configuration, input selection, gain and offset. While waiting, ADC parameter reads and writes, warmup and scan starts return `HW_ERROR` (`0xEE`). Clock and exposure settings remain accessible when idle.
 
 If GPIO27 drops, the firmware stops warmup and acquisition, releases the sensor pins and invalidates the ADC configuration. A scan in progress ends with a `0x30` error response. Discard that capture. When power stabilizes the ADCs are configured again. Issue a fresh start to resume scanning.
 

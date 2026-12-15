@@ -1,10 +1,6 @@
-# Project PRISM Hardware
-
-This folder contains hardware design files of Project PRISM.
+# Project PRISM Hardware (v2)
 
 ## Hardware Requirements
-
-The committed hardware files describe the current RP2040-based prototype revision. Before building, review these files first:
 
 - `SCH_PRISM RP2040_2026-12-13.pdf` - revision 0.2 schematic. See pages 2 and 4 for the RP2040 and power supplies.
 - `Netlist_PRISM_RP2040_2026-12-13.enet` - exported netlist.
@@ -32,7 +28,7 @@ Connect **both** USB ports for normal operation and RP2040 programming.
 | USB1 | RP2040 control (`1D50:619D`) or BOOTSEL | `USB_VBUS` feeds U15 and U12 for the A5V and 5V_CLK supplies. |
 | USB2 | FX2 image data (`1D50:619C`) | `USB_VBUS2` feeds U4, the 3.3 V regulator for the RP2040, flash and FX2. |
 
-USB1 alone cannot power the RP2040. Disconnecting USB1 while USB2 is powered leaves the RP2040 running with the ADC analog supply off. Avoid driving the AD9826 digital inputs in this state. Their absolute maximum voltage is AVDD + 0.3 V ([AD9826 data sheet, page 4](../Documents/AD9826.pdf#page=4)).
+USB1 alone cannot power the RP2040. Disconnecting USB1 while USB2 is powered leaves the RP2040 running with the ADC analog supply off. Avoid driving the AD9826 digital inputs in this state. Their absolute maximum voltage is AVDD + 0.3 V ([AD9826 data sheet, page 4](../../Documents/AD9826.pdf#page=4)).
 
 For a controlled startup, hold SW2 in reset, attach USB1 and then USB2, and release SW2 once the supplies have settled. Hold SW1 during reset only to enter BOOTSEL. If the FX2 started before IFCLK was available, reset the FX2 with SW3 once the RP2040 is generating IFCLK.
 
@@ -40,17 +36,13 @@ At H1, pin 2 is ground, pin 3 is 3V3 and pin 1 is the regulated 5V_CLK output. D
 
 ### Programming and checks
 
-Use this as a minimal prototype bring-up checklist.
+Check U16 and its connection to GPIO27 before first use. An open connection reads high through the RP2040 pull-up even when the analog supplies are off.
 
 1. Inspect the schematic PDF and confirm your assembled board matches the committed revision.
-2. Program the RP2040 using the workflow documented in `../100_Scanner_Firmware/Project_PRISM_RP2040/README.md`.
-3. Program the CY7C68013A EEPROM using the workflow documented in `../100_Scanner_Firmware/Project_PRISM_CY7C68013A/README.md`.
+2. [Flash the RP2040 firmware](../../100_Scanner_Firmware/README.md#flashing-firmware-for-rp2040).
+3. [Program the CY7C68013A EEPROM](../../100_Scanner_Firmware/README.md#flashing-firmware-for-cy7c68013a).
 4. Connect the board to the host PC and verify that the RP2040 USB control interface enumerates as `VID 0x1D50` and `PID 0x619D`.
-5. Use the command protocol documented in `../100_Scanner_Firmware/Project_PRISM_RP2040/CONTROL_INTERFACE.md` to:
-   - read back persisted parameters,
-   - set scan line count,
-   - start warmup or scan commands,
-   - stop acquisition if needed.
+5. Use the [control interface](../../100_Scanner_Firmware/Project_PRISM_RP2040/CONTROL_INTERFACE.md) to read saved parameters, set the line count and test warmup, scan and stop commands.
 6. Bring up the analog/optical path only after digital control and USB communication are confirmed working.
 
 Known limitations for this stage:

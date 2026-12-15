@@ -11,8 +11,7 @@
 #include "AD9826_SPI/AD9826_SPI.h"
 #include "Pinouts.h"
 
-// U16 combines A5V, 5V_CLK and 5V_EN. Allow the supplies to settle after
-// the logic threshold is crossed before clocking either AD9826.
+// Allow the supplies to settle before clocking either AD9826.
 #define ANALOG_SETTLE_US 10000u
 
 static bool g_configured;
@@ -85,7 +84,8 @@ void adc_control_init(void)
 {
     release_sensor_pins();
     gpio_init(ANALOG_POWER_GOOD_PIN);
-    gpio_pull_down(ANALOG_POWER_GOOD_PIN);
+    // v1 leaves this input open. On v2, U16 overrides the pull-up until all rails are ready.
+    gpio_pull_up(ANALOG_POWER_GOOD_PIN);
     gpio_set_irq_enabled_with_callback(ANALOG_POWER_GOOD_PIN, GPIO_IRQ_EDGE_FALL, true, on_power_loss);
     for (size_t i = 0; i < sizeof(g_adc_params) / sizeof(g_adc_params[0]); ++i)
     {

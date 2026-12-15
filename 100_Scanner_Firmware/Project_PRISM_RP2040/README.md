@@ -39,11 +39,16 @@ The DMA interrupt switches scan buffers. After the last DMA transfer, core 0 wai
 
 ## Power and scan startup
 
-This build targets revision 0.2. U16 drives GPIO27 high when A5V, 5V_CLK and 5V_EN are present. The pin has a pull-down. Boards without this signal will enumerate but cannot start acquisition. GPIO0–18 stay inputs until the signal has been high for at least 10 ms and ADC initialization begins. A GPIO27 falling-edge interrupt disables the sensor output drivers. Core 0 stops the scan and waits for another stable interval before reprogramming both ADCs. Start a new scan after power returns.
+GPIO27 is an input with an internal pull-up. The same firmware runs on both boards.
+
+- **v1** — Leave H2 pin 5 open. The firmware assumes analog power is present.
+- **v2** — U16 drives GPIO27 high when A5V, 5V_CLK and 5V_EN are present. An open connection to U16 also reads high.
+
+GPIO0–18 stay inputs until GPIO27 has been high for 10 ms. The firmware then programs both ADCs. A falling edge disables the sensor outputs and stops acquisition. After another 10 ms high, the firmware reprograms the ADCs. Start a new scan to resume.
 
 PRISM Utility resets EP2 on the FX2 before arming each image transfer. The RP2040 pauses the warmup DMA if necessary and clears its local PIO and DMA buffers before queuing scan timing data. It restores the warmup data for use after the last scan bank.
 
-Run `tests/run.sh` with GCC, ASan, UBSan and Pico SDK 2.2 `pioasm` on Linux. Set `PIOASM` to the assembler path if needed. The tests exercise cold start, power interruptions, ADC serial frames, repeated scans, warmup and FIFO handling using simulated GPIO, PIO and DMA registers. Check the actual supplies, IFCLK and image transfers on hardware.
+Run `tests/run.sh` with GCC, ASan, UBSan and Pico SDK 2.2 `pioasm` on Linux. Set `PIOASM` to the assembler path if needed. The tests cover v1 with H2 pin 5 open, v2 cold starts and power interruptions, ADC serial frames, repeated scans, warmup and FIFO handling using simulated GPIO, PIO and DMA registers. Check the actual supplies, IFCLK and image transfers on hardware.
 
 ## Introduction
 

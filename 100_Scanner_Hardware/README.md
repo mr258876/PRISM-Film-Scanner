@@ -1,14 +1,9 @@
 # Project PRISM Hardware
 
-This folder contains hardware design files of Project PRISM.
+Both boards use the [same firmware](../100_Scanner_Firmware/README.md). Choose the matching schematic, Gerbers and power-up instructions before assembly.
 
-## Hardware Requirements
-
-The committed hardware files describe the current RP2040-based prototype revision. Before building, review these files first:
-
-- `SCH_PRISM RP2040_2026-03-07.pdf` - exported schematic of the current prototype.
-- `Gerber_PRISM_RP2040_260307_2026-03-07.zip` - PCB manufacturing package.
-- `EadyEDA/` - source design files.
+- [v1](v1/README.md) uses a shared 5 V supply. Leave H2 pin 5 (GPIO27) open.
+- [v2](v2/README.md) uses separate digital and analog supply paths. U16 reports power status on GPIO27.
 
 Core devices referenced by the repository and firmware documentation:
 

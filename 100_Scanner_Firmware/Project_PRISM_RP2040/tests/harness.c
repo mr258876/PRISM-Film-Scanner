@@ -25,7 +25,7 @@ dma_fake fake_dma_hw;
 static uint64_t now, power_since;
 static uint32_t khz, pins, outputs, pwm_active;
 static gpio_function_t funcs[30];
-static bool power_downbias, full_upbias;
+static uint32_t driven, pullups;
 static uint16_t regs[2][8], frame;
 static uint nbits, transfers, writes, reads, inits;
 static bool fail_between_chips;
@@ -46,6 +46,7 @@ static bool stable(void) { return (pins & (1u << POWER)) && now - power_since >=
 static void drive(uint pin, bool high)
 {
     uint mask = 1u << pin;
+    driven |= mask;
     bool falling = (pins & mask) && !high;
     if (falling) mock_io.intr[pin / 8] |= GPIO_IRQ_EDGE_FALL << (4u * (pin % 8u));
     if (high && !(pins & mask) && pin == POWER) power_since = now;
@@ -98,12 +99,17 @@ void gpio_set_dir(uint pin, bool out)
 }
 void gpio_pull_up(uint pin)
 {
-    assert(pin == FULL);
-    full_upbias = true;
+    assert(pin == POWER || pin == FULL);
+    uint mask = 1u << pin;
+    pullups |= mask;
+    // Only an undriven input (v1 H2 pin 5) follows the weak bias.
+    if (!(driven & mask)) pins |= mask;
 }
 void gpio_pull_down(uint pin)
 {
-    if (pin == POWER) power_downbias = true;
+    uint mask = 1u << pin;
+    pullups &= ~mask;
+    if (!(driven & mask)) pins &= ~mask;
 }
 void pwm_set_enabled(uint slice, bool on)
 {
@@ -393,10 +399,12 @@ static void idle_commands(void)
     off();
 }
 
-static void verify_boot(bool high)
+typedef enum { V1_OPEN, V2_LOW, V2_HIGH } boot_mode_t;
+
+static void verify_boot(boot_mode_t mode)
 {
     drive(FULL, true);
-    drive(POWER, high);
+    if (mode != V1_OPEN) drive(POWER, mode == V2_HIGH);
     memset(storage, 0xff, sizeof(storage));
     prism_params_t params = {.adc1_gain = 5,
                              .adc1_offset = 278,
@@ -406,16 +414,24 @@ static void verify_boot(bool high)
                              .sys_clock_khz = 125000};
     assert(prism_params_save(&params));
     if (!setjmp(booted)) firmware_main();
-    assert(core1 && power_downbias && full_upbias && !transfers && now == 0);
+    assert(core1 && !transfers && now == 0);
+    assert(pullups == ((1u << POWER) | (1u << FULL)));
+    assert(gpio_get(POWER) == (mode != V2_LOW));
     off();
-    if (high)
+    if (mode != V2_LOW)
     {
         poll(9999);
         off();
+        CMD(0x30, 0xee);
         assert(!transfers);
         poll(1);
         check_config(5);
         assert(inits == 1);
+        if (mode == V1_OPEN)
+        {
+            puts("PASS v1 open GPIO27, both ADCs configured after 10 ms");
+            return;
+        }
         drive(POWER, false);
         poll(1);
     }
@@ -447,7 +463,7 @@ static void verify_boot(bool high)
     assert(rsp.param_data[0] == 11 && rsp.param_data[1] == 0);
     param("prism.adc1.gain", 31, 0);
     check_config(31);
-    printf("PASS startup %s, delayed ADC, transient, parameters\n", high ? "powered" : "unpowered");
+    printf("PASS v2 startup %s, delayed ADC, transient, parameters\n", mode == V2_HIGH ? "powered" : "unpowered");
 }
 
 static void verify_clear(void)
@@ -564,9 +580,13 @@ static void verify_power_loss(void)
 
 int main(int argc, char **argv)
 {
-    verify_boot(argc > 1);
+    boot_mode_t mode = V2_LOW;
+    if (argc > 1 && !strcmp(argv[1], "--boot-powered")) mode = V2_HIGH;
+    else if (argc > 1 && !strcmp(argv[1], "--v1")) mode = V1_OPEN;
+    else if (argc > 1) return 1;
+    verify_boot(mode);
     verify_clear();
-    verify_power_loss();
+    if (mode != V1_OPEN) verify_power_loss();
     printf("PASS %u starts, %u USB replies, %u SPI writes + %u reads, %u initializations\n", starts,
            replies, writes, reads, inits);
     return 0;

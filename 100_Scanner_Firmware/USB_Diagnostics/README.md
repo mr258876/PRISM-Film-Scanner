@@ -4,7 +4,7 @@ Use these two RP2040 images if Windows reports a failed device descriptor reques
 
 ## Revision 0.2 test procedure
 
-1. Confirm the [board revision and USB power connections](../../100_Scanner_Hardware/README.md#usb-connections-on-revision-02). USB2 powers the RP2040 through U4. USB1 carries its USB data and powers the analog and clock supply chain. Keep both attached during testing, including when running the serial example.
+1. Confirm the [board revision and USB power connections](../../100_Scanner_Hardware/v2/README.md#usb-connections-on-revision-02). USB2 powers the RP2040 through U4. USB1 carries its USB data and powers the analog and clock supply chain. Keep both attached during testing, including when running the serial example.
 2. If both ports are already connected and the supplies are stable, press SW2 once without holding SW1. Check the live hardware ID in Windows Device Manager. Look for `USB\VID_1D50&PID_619D` (control). The FX2 image interface uses `PID_619C`.
 3. For a controlled cold start, disconnect both cables and any other power. Hold SW2, connect USB1 first and then USB2. Release SW2 once 3V3, A5V and 5V_CLK are stable. Record whether control now enumerates. Avoid running scanner firmware with USB2 alone. The ADC digital inputs are rated only up to AVDD + 0.3 V, and AVDD comes from A5V.
 4. If enumeration fails, hold SW1 while resetting with SW2 to load [PRISM_USB_Only.uf2](PRISM_USB_Only.uf2) via BOOTSEL. This image runs only the TinyUSB device on core 0 at the SDK default clock. It skips saved parameters, ADC setup, PIO, DMA and UART. It does not generate IFCLK or handle scanner commands. Evaluate only the control port during this test.
